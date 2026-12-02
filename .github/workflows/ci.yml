@@ -1,0 +1,65 @@
+name: CI complète
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    # Remplace "docker compose up -d" : PostgreSQL tourne à côté du job
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+          POSTGRES_DB: todos
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    # Remplace "export DATABASE_URL=..." : la variable vaut pour tous les steps
+    env:
+      DATABASE_URL: postgres://app:app@localhost:5432/todos
+
+    steps:
+      - name: Checkout du code
+        uses: actions/checkout@v4
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Installer les dépendances
+        run: npm ci
+
+      - name: Créer le fichier .env
+        run: cp .env.example .env
+
+      - name: Migrations de la base
+        run: npm run db:migrate
+
+      - name: Tests unitaires
+        run: npm test
+
+      - name: Tests d'intégration
+        run: npm run test:integration
+
+      - name: Build
+        run: npm run build
+
+      - name: Démarrer l'app et vérifier qu'elle répond
+        run: |
+          npm start &
+          sleep 5
+          curl --fail --retry 10 --retry-delay 2 --retry-connrefused http://localhost:3000/health
