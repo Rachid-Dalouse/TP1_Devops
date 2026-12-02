@@ -10,7 +10,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
-    # Remplace "docker compose up -d" : PostgreSQL tourne à côté du job
     services:
       postgres:
         image: postgres:17
@@ -26,7 +25,6 @@ jobs:
           --health-timeout 5s
           --health-retries 10
 
-    # Remplace "export DATABASE_URL=..." : la variable vaut pour tous les steps
     env:
       DATABASE_URL: postgres://app:app@localhost:5432/todos
 
@@ -58,8 +56,18 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Publier le build en artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ github.sha }}
+          path: dist/
+          retention-days: 14
+          if-no-files-found: error
+
       - name: Démarrer l'app et vérifier qu'elle répond
         run: |
           npm start &
           sleep 5
-          curl --fail --retry 10 --retry-delay 2 --retry-connrefused http://localhost:3000/health
+          echo "Réponse de /health :"
+          curl -sS --fail --retry 10 --retry-delay 2 --retry-connrefused http://localhost:3000/health
+          echo
