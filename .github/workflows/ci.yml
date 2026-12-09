@@ -1,29 +1,22 @@
-# Nom du workflow, affiché dans l'onglet Actions de GitHub
+# Nom du workflow, affiché dans l'onglet Actions
 name: CI complète
 
 # Quand le workflow se déclenche
 on:
-  push:               # à chaque push, sur toutes les branches
+  push:               # à chaque push
   pull_request:       # à chaque pull request
   workflow_dispatch:  # à la main, avec le bouton "Run workflow"
 
 jobs:
-  # =====================================================
-  # JOB 1 : TESTS (en matrice : Node 22 et Node 24)
-  # =====================================================
+  # ===== JOB 1 : TESTS (Node 22 et Node 24) =====
   tests:
-    # Nom affiché dans Actions, ex. "tests (Node 22)"
-    name: tests (Node ${{ matrix.node-version }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-
-    # Matrice : le job est lancé une fois par version de Node
+    runs-on: ubuntu-latest        # machine Linux fournie par GitHub
     strategy:
-      fail-fast: false            # si une version échoue, l'autre continue jusqu'au bout
+      fail-fast: false            # si une version échoue, l'autre continue
       matrix:
         node-version: [22, 24]    # 2 versions = 2 jobs en parallèle
 
-    # Base PostgreSQL lancée à côté du job (une par job de la matrice)
+    # Base PostgreSQL lancée à côté du job
     services:
       postgres:
         image: postgres:17
@@ -33,83 +26,69 @@ jobs:
           POSTGRES_DB: todos
         ports:
           - 5432:5432
-        # Attend que Postgres soit prêt avant de lancer les steps
+        # Attend que Postgres soit prêt
         options: >-
           --health-cmd pg_isready
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
 
-    # Variable d'environnement disponible dans tous les steps du job
+    # Adresse de la base, utilisée par l'application
     env:
       DATABASE_URL: postgres://app:app@localhost:5432/todos
 
     steps:
-      # Récupère le code du dépôt sur la machine
-      - name: Checkout du code
-        uses: actions/checkout@v4
-
-      # Installe la version de Node de la matrice (22 ou 24)
-      - name: Installer Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4                 # récupère le code
+      - uses: actions/setup-node@v4               # installe Node (22 ou 24)
         with:
           node-version: ${{ matrix.node-version }}
-          cache: npm
+          cache: npm                              # cache des paquets npm
+      - run: npm ci                               # installe les dépendances
+      - run: cp .env.example .env                 # crée le fichier .env
+      - run: npm run db:migrate                   # crée les tables
+      - run: npm test                             # tests unitaires
+      - run: npm run test:integration             # tests d'intégration
 
-      # Installe exactement les versions du package-lock.json
-      - name: Installer les dépendances
-        run: npm ci
-
-      # Crée le fichier de configuration à partir de l'exemple
-      - name: Créer le fichier .env
-        run: cp .env.example .env
-
-      # Crée les tables dans la base Postgres
-      - name: Migrations de la base
-        run: npm run db:migrate
-
-      # Lance les tests unitaires
-      - name: Tests unitaires
-        run: npm test
-
-      # Lance les tests d'intégration (avec la vraie base Postgres)
-      - name: Tests d'intégration
-        run: npm run test:integration
-
-  # =====================================================
-  # JOB 2 : BUILD
-  # Construit l'application, seulement si TOUS les tests passent
-  # =====================================================
+  # ===== JOB 2 : BUILD (si tous les tests passent) =====
   build:
-    needs: tests             # attend que les 2 jobs de la matrice aient réussi
-    runs-on: ubuntu-latest   # nouvelle machine, vide
-    timeout-minutes: 10
-
+    needs: tests                  # attend que les tests aient réussi
+    runs-on: ubuntu-latest
     steps:
-      # Récupère le code
-      - name: Checkout du code
-        uses: actions/checkout@v4
-
-      # Une seule version pour le build : celle du .nvmrc (celle du serveur)
-      - name: Installer Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4                 # récupère le code
+      - uses: actions/setup-node@v4               # installe Node (version du .nvmrc)
         with:
           node-version-file: .nvmrc
           cache: npm
-
-      # Installe les dépendances
-      - name: Installer les dépendances
-        run: npm ci
-
-      # Compile le TypeScript (src/) en JavaScript (dist/)
-      - name: Build
-        run: npm run build
-
-      # Sauvegarde dist/ sur GitHub pendant 14 jours
-      - name: Publier le build en artifact
-        uses: actions/upload-artifact@v4
+      - run: npm ci                               # installe les dépendances
+      - run: npm run build                        # compile src/ vers dist/
+      - uses: actions/upload-artifact@v4          # sauvegarde dist/ sur GitHub
         with:
-          name: dist-${{ github.sha }}
+          name: dist-${{ github.sha }}            # nom = dist- + identifiant du commit
           path: dist/
-          retention-days: 14
-          if-no-files-found: error
+          retention-days: 14                      # gardé 14 jours
+
+  # ===== JOB 3 : NOTIFICATION SI LE BUILD RÉUSSIT =====
+  notify-success:
+    needs: build                  # attend le build
+    if: success()                 # seulement si tout a réussi
+    runs-on: ubuntu-latest
+    steps:
+      - name: Discord - succès
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.CI }}      # URL du webhook (secret "CI")
+        uses: Ilshidur/action-discord@master      # action qui envoie le message
+        with:
+          args: 'Build réussi : {{ EVENT_PAYLOAD.repository.full_name }}'
+
+  # ===== JOB 4 : NOTIFICATION SI LE BUILD ÉCHOUE =====
+  notify-failure:
+    needs: build                  # attend le build
+    if: failure()                 # si le build ou les tests ont échoué
+    runs-on: ubuntu-latest
+    steps:
+      - name: Discord - échec
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.CI }}      # URL du webhook (secret "CI")
+        uses: Ilshidur/action-discord@master      # action qui envoie le message
+        with:
+          args: 'Build échoué : {{ EVENT_PAYLOAD.repository.full_name }}'
