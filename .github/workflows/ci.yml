@@ -78,7 +78,7 @@ jobs:
           DISCORD_WEBHOOK: ${{ secrets.CI }}      # URL du webhook (secret "CI")
         uses: Ilshidur/action-discord@master      # action qui envoie le message
         with:
-          args: 'Build réussi : {{ EVENT_PAYLOAD.repository.full_name }}'
+          args: 'Build réussi '
 
   # ===== JOB 4 : NOTIFICATION SI LE BUILD ÉCHOUE =====
   notify-failure:
@@ -91,4 +91,4 @@ jobs:
           DISCORD_WEBHOOK: ${{ secrets.CI }}      # URL du webhook (secret "CI")
         uses: Ilshidur/action-discord@master      # action qui envoie le message
         with:
-          args: 'Build échoué : {{ EVENT_PAYLOAD.repository.full_name }}'
+          args: 'Build échoué'
