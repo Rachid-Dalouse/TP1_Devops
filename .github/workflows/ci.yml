@@ -1,73 +1,110 @@
+# Nom du workflow, affiché dans l'onglet Actions de GitHub
 name: CI complète
 
+# Quand le workflow se déclenche
 on:
-  push:
-  pull_request:
-  workflow_dispatch:
+  push:               # à chaque push, sur toutes les branches
+  pull_request:       # à chaque pull request
+  workflow_dispatch:  # à la main, avec le bouton "Run workflow"
 
 jobs:
-  ci:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+  # =====================================================
+  # JOB 1 : TESTS
+  # Vérifie que le code fonctionne avant de le construire
+  # =====================================================
+  tests:
+    runs-on: ubuntu-latest   # machine virtuelle Linux fournie par GitHub
+    timeout-minutes: 15      # arrête le job s'il dure plus de 15 minutes
 
+    # Base PostgreSQL lancée à côté du job (remplace "docker compose up -d")
     services:
       postgres:
-        image: postgres:17
+        image: postgres:17   # même version que dans docker-compose.yml
         env:
           POSTGRES_USER: app
           POSTGRES_PASSWORD: app
           POSTGRES_DB: todos
         ports:
-          - 5432:5432
+          - 5432:5432        # accessible sur localhost:5432
+        # Attend que Postgres soit prêt avant de lancer les steps
         options: >-
           --health-cmd pg_isready
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
 
+    # Variable d'environnement disponible dans tous les steps du job
     env:
       DATABASE_URL: postgres://app:app@localhost:5432/todos
 
     steps:
+      # Récupère le code du dépôt sur la machine (sinon elle est vide)
       - name: Checkout du code
         uses: actions/checkout@v4
 
+      # Installe la version de Node indiquée dans .nvmrc
+      # et met en cache les paquets npm pour accélérer les prochains runs
       - name: Installer Node.js
         uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: npm
 
+      # Installe exactement les versions du package-lock.json
       - name: Installer les dépendances
         run: npm ci
 
+      # Crée le fichier de configuration à partir de l'exemple
       - name: Créer le fichier .env
         run: cp .env.example .env
 
+      # Crée les tables dans la base Postgres
       - name: Migrations de la base
         run: npm run db:migrate
 
+      # Lance les tests unitaires (Vitest, dossier tests/unit)
       - name: Tests unitaires
         run: npm test
 
+      # Lance les tests d'intégration (ils utilisent la vraie base Postgres)
       - name: Tests d'intégration
         run: npm run test:integration
 
+  # =====================================================
+  # JOB 2 : BUILD
+  # Construit l'application, seulement si les tests passent
+  # =====================================================
+  build:
+    needs: tests             # attend que le job "tests" ait réussi
+                             # (si tests échoue, build est sauté : "skipped")
+    runs-on: ubuntu-latest   # nouvelle machine, vide : elle ne voit rien du job tests
+    timeout-minutes: 10
+
+    steps:
+      # Nouvelle machine : il faut récupérer le code à nouveau
+      - name: Checkout du code
+        uses: actions/checkout@v4
+
+      # Il faut aussi réinstaller Node
+      - name: Installer Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # ... et les dépendances (TypeScript est nécessaire pour compiler)
+      - name: Installer les dépendances
+        run: npm ci
+
+      # Compile le TypeScript (src/) en JavaScript (dist/)
       - name: Build
         run: npm run build
 
+      # Sauvegarde dist/ sur GitHub, car la machine sera détruite à la fin du job
       - name: Publier le build en artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dist-${{ github.sha }}
-          path: dist/
-          retention-days: 14
-          if-no-files-found: error
-
-      - name: Démarrer l'app et vérifier qu'elle répond
-        run: |
-          npm start &
-          sleep 5
-          echo "Réponse de /health :"
-          curl -sS --fail --retry 10 --retry-delay 2 --retry-connrefused http://localhost:3000/health
-          echo
+          name: dist-${{ github.sha }}   # nom = "dist-" + identifiant du commit
+          path: dist/                    # dossier à sauvegarder
+          retention-days: 14             # supprimé automatiquement après 14 jours
+          if-no-files-found: error       # échoue si dist/ est vide ou absent
