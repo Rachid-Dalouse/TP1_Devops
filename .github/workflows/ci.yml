@@ -60,7 +60,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci                               # installe les dépendances
-      - run: npm run build                        # compile src/ vers dist/
+      - run: npm run build  
+      - run: exit 1  # compile src/ vers dist/
       - uses: actions/upload-artifact@v4          # sauvegarde dist/ sur GitHub
         with:
           name: dist-${{ github.sha }}            # nom = dist- + identifiant du commit
